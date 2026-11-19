@@ -168,7 +168,7 @@ Transaccion* crearTransaccion(int& secuencia, const char* operacion, const char*
 }
 
 void demoMempool(int alturaTip, int& secuencia) {
-    titulo("2) Mempool (Cola circular, capacidad 5)");
+    titulo("4) Mempool (Cola circular, capacidad 5)");
 
     const int CAPACIDAD = 5;
     const int TOTAL = 9;
@@ -227,73 +227,202 @@ void demoMempool(int alturaTip, int& secuencia) {
     for (int i = 0; i < TOTAL; i++) delete creadas[i];
 }
 
+void ordenAscendente(ListaEnlazada<Bloque>& cadena, DArray<Bloque*>& salida) {
+    DArray<Bloque*> tmp;
+    cadena.paraCada([&](Bloque& b) { tmp.agregar(&b); });
+    for (int i = tmp.size() - 1; i >= 0; i--) {
+        salida.agregar(tmp[i]);
+    }
+}
+
 void calcularHashesCarga(ListaEnlazada<Bloque>& cadena) {
-    int n = cadena.tamanoActual();
-    strcpy(cadena.obtenerEn(n - 1).encabezado.prevHash, "0000000000000000");
-    for (int i = n - 1; i >= 0; i--) {
-        Bloque& b = cadena.obtenerEn(i);
+    DArray<Bloque*> asc;
+    ordenAscendente(cadena, asc);
+    for (int i = 0; i < asc.size(); i++) {
+        Bloque& b = *asc[i];
+        if (i == 0) {
+            std::strcpy(b.encabezado.prevHash, "0000000000000000");
+        } else {
+            std::strcpy(b.encabezado.prevHash, asc[i - 1]->encabezado.blockHash);
+        }
         calcularMerkleRoot(b, b.encabezado.merkleRoot);
         calcularBlockHash(b, b.encabezado.blockHash);
-        if (i > 0) {
-            strcpy(cadena.obtenerEn(i - 1).encabezado.prevHash, b.encabezado.blockHash);
-        }
     }
 }
 
 void imprimirHashes(ListaEnlazada<Bloque>& cadena) {
-    cadena.paraCada([](Bloque& b) {
-        cout << "Bloque #" << b.encabezado.height << endl;
-        cout << "  txs=" << b.encabezado.txCount << endl;
-        cout << "  merkleRoot=" << b.encabezado.merkleRoot << endl;
-        cout << "  blockHash=" << b.encabezado.blockHash << endl;
+    DArray<Bloque*> asc;
+    ordenAscendente(cadena, asc);
+    for (int i = 0; i < asc.size(); i++) {
+        Bloque& b = *asc[i];
+        cout << "Bloque #" << b.encabezado.height << " txs=" << b.encabezado.txCount
+             << " merkleRoot=" << b.encabezado.merkleRoot
+             << " blockHash=" << b.encabezado.blockHash << endl;
         cout << "  prevHash=" << b.encabezado.prevHash << endl;
-    });
+    }
+}
+
+bool integridadBloque(const Bloque& b, char* raizCalculada) {
+    calcularMerkleRoot(b, raizCalculada);
+    return std::strcmp(raizCalculada, b.encabezado.merkleRoot) == 0;
 }
 
 bool verificarBloque(const Bloque& b) {
     char raizCalculada[17];
-    calcularMerkleRoot(b, raizCalculada);
-    if (std::strcmp(raizCalculada, b.encabezado.merkleRoot) == 0) {
+    bool ok = integridadBloque(b, raizCalculada);
+    if (ok) {
         cout << "  [OK] Bloque #" << b.encabezado.height
              << " intacto: merkleRoot coincide (" << b.encabezado.merkleRoot << ")" << endl;
         return true;
     }
     cout << "  [ALERTA] Bloque #" << b.encabezado.height
          << " COMPROMETIDO: el contenido fue modificado" << endl;
-    cout << "    merkleRoot guardado  = " << b.encabezado.merkleRoot << endl;
+    cout << "    merkleRoot guardado    = " << b.encabezado.merkleRoot << endl;
     cout << "    merkleRoot recalculado = " << raizCalculada << endl;
     return false;
 }
 
-void demoIntegridad(ListaEnlazada<Bloque>& cadena) {
-    titulo("2) Integridad de contenido: Merkle Root y Block Hash");
+int verificarCadena(ListaEnlazada<Bloque>& cadena) {
+    DArray<Bloque*> asc;
+    ordenAscendente(cadena, asc);
+    int comprometidos = 0;
+    for (int i = 0; i < asc.size(); i++) {
+        char raiz[17];
+        if (!integridadBloque(*asc[i], raiz)) {
+            comprometidos++;
+            cout << "    bloque #" << asc[i]->encabezado.height << " comprometido" << endl;
+        }
+    }
+    cout << "  Bloques verificados: " << asc.size() << " | comprometidos: " << comprometidos << endl;
+    return comprometidos;
+}
 
-    cout << "\n[a] Hashes calculados al cargar el NDJSON:" << endl;
-    imprimirHashes(cadena);
+bool verificarEnlaces(ListaEnlazada<Bloque>& cadena) {
+    DArray<Bloque*> asc;
+    ordenAscendente(cadena, asc);
+    bool ok = true;
+    for (int i = 0; i < asc.size(); i++) {
+        Bloque& b = *asc[i];
+        char esperado[17];
+        calcularBlockHash(b, esperado);
+        if (std::strcmp(esperado, b.encabezado.blockHash) != 0) {
+            cout << "    [FALLA] el blockHash del bloque #" << b.encabezado.height
+                 << " no coincide con su encabezado" << endl;
+            ok = false;
+        }
+        const char* prevEsperado = (i == 0) ? "0000000000000000" : asc[i - 1]->encabezado.blockHash;
+        if (std::strcmp(b.encabezado.prevHash, prevEsperado) != 0) {
+            cout << "    [FALLA] el prevHash del bloque #" << b.encabezado.height
+                 << " no enlaza con el bloque anterior" << endl;
+            ok = false;
+        }
+    }
+    return ok;
+}
 
-    cout << "\n[b] Verificacion de un bloque sin modificar (debe dar true):" << endl;
-    Bloque& intacto = cadena.obtenerEn(0);
-    bool ok = verificarBloque(intacto);
-    cout << "  verificarBloque(bloque #" << intacto.encabezado.height << ") = "
-         << (ok ? "true" : "false") << endl;
+bool guardarNDJSON(ListaEnlazada<Bloque>& cadena, const char* nombreArchivo) {
+    std::ofstream salida(nombreArchivo);
+    if (!salida.is_open()) {
+        std::cerr << "Error: no se pudo escribir '" << nombreArchivo << "'" << endl;
+        return false;
+    }
+    salida.setf(std::ios::fixed);
+    salida.precision(2);
+    DArray<Bloque*> asc;
+    ordenAscendente(cadena, asc);
+    for (int i = 0; i < asc.size(); i++) {
+        Bloque& b = *asc[i];
+        salida << "{\"tipo\":\"bloque\",\"height\":" << b.encabezado.height
+               << ",\"prev_hash\":\"" << b.encabezado.prevHash
+               << "\",\"block_hash\":\"" << b.encabezado.blockHash
+               << "\",\"merkle_root\":\"" << b.encabezado.merkleRoot
+               << "\",\"tx_count\":" << b.encabezado.txCount << "}\n";
+        for (int j = 0; j < b.txList.size(); j++) {
+            Transaccion* t = b.txList[j];
+            salida << "  {\"tipo\":\"tx\",\"tx_id\":\"" << t->txId
+                   << "\",\"operacion\":\"" << t->operacion
+                   << "\",\"id_usuario\":\"" << t->idUsuario
+                   << "\",\"monto\":" << t->monto
+                   << ",\"marca_tiempo\":" << t->marcaTiempo << "}\n";
+        }
+    }
+    salida.close();
+    return true;
+}
 
-    cout << "\n[c] Deteccion de manipulacion:" << endl;
-    Bloque& victima = cadena.obtenerEn(cadena.tamanoActual() - 1);
-    Transaccion* tx = victima.obtenerTx(0);
+void demoVerificacion(ListaEnlazada<Bloque>& cadena) {
+    titulo("2) Verificacion de integridad: bloques sin modificar (flujo 2.2)");
+    DArray<Bloque*> asc;
+    ordenAscendente(cadena, asc);
+    if (asc.size() == 0) return;
+
+    cout << "\n[a] verificarBloque sobre cada bloque cargado (debe dar true):" << endl;
+    for (int i = 0; i < asc.size(); i++) {
+        bool ok = verificarBloque(*asc[i]);
+        cout << "  verificarBloque(bloque #" << asc[i]->encabezado.height << ") = "
+             << (ok ? "true" : "false") << endl;
+    }
+
+    Bloque& ultimo = *asc[asc.size() - 1];
+    cout << "\n[b] Determinismo: dos calculos del merkleRoot del bloque #"
+         << ultimo.encabezado.height << " deben dar lo mismo:" << endl;
+    char r1[17];
+    char r2[17];
+    calcularMerkleRoot(ultimo, r1);
+    calcularMerkleRoot(ultimo, r2);
+    cout << "  1ra llamada = " << r1 << endl;
+    cout << "  2da llamada = " << r2 << " -> "
+         << (std::strcmp(r1, r2) == 0 ? "IGUALES" : "DISTINTOS") << endl;
+
+    cout << "\n[c] Enlace de la cadena (blockHash recalculado y prevHash de cada bloque):" << endl;
+    cout << "  " << (verificarEnlaces(cadena) ? "VALIDO" : "ROTO") << endl;
+}
+
+void demoManipulacion(ListaEnlazada<Bloque>& cadena) {
+    titulo("3) Deteccion de manipulacion (flujo 2.3)");
+    DArray<Bloque*> asc;
+    ordenAscendente(cadena, asc);
+    if (asc.size() == 0) return;
+
+    Bloque& victima = *asc[asc.size() > 1 ? 1 : 0];
+    int pos = victima.numTx() > 1 ? 1 : 0;
+    Transaccion* tx = victima.txList[pos];
+
+    cout << "\nBloque atacado: #" << victima.encabezado.height << ", transaccion " << tx->txId
+         << " (posicion " << pos << ")" << endl;
+    cout << "Encabezado antes del ataque: merkleRoot=" << victima.encabezado.merkleRoot
+         << " blockHash=" << victima.encabezado.blockHash << endl;
+
+    cout << "\n[a] Ataque 1: cambiar la operacion de la transaccion (en memoria):" << endl;
+    char* operacionOriginal = tx->operacion;
+    const char* operacionFalsa = (std::strcmp(operacionOriginal, "DEPOSITO") == 0) ? "RETIRO" : "DEPOSITO";
+    tx->operacion = new char[std::strlen(operacionFalsa) + 1];
+    std::strcpy(tx->operacion, operacionFalsa);
+    cout << "  operacion original = " << operacionOriginal << " -> operacion falsa = " << tx->operacion << endl;
+    bool ok1 = verificarBloque(victima);
+    cout << "  verificarBloque(bloque #" << victima.encabezado.height << ") = " << (ok1 ? "true" : "false") << endl;
+    cout << "  Encabezado despues del ataque: merkleRoot=" << victima.encabezado.merkleRoot
+         << " blockHash=" << victima.encabezado.blockHash << " (no cambio)" << endl;
+    cout << "  Enlace de la cadena (prevHash/blockHash): " << (verificarEnlaces(cadena) ? "VALIDO" : "ROTO")
+         << " -> la estructura no detecta el ataque, el merkleRoot si" << endl;
+    cout << "  Verificacion de toda la cadena:" << endl;
+    verificarCadena(cadena);
+    delete[] tx->operacion;
+    tx->operacion = operacionOriginal;
+    cout << "  Restaurada la operacion original (" << tx->operacion << "):" << endl;
+    bool restaurado1 = verificarBloque(victima);
+    cout << "  verificarBloque(bloque #" << victima.encabezado.height << ") = " << (restaurado1 ? "true" : "false") << endl;
+
+    cout << "\n[b] Ataque 2: alterar el monto por solo 0.01:" << endl;
     double montoOriginal = tx->monto;
-    cout << "  Se modifica en memoria el monto de la transaccion " << tx->txId
-         << " del bloque #" << victima.encabezado.height << " (encabezado intacto)" << endl;
-    cout << "    monto original = " << montoOriginal << " -> monto falso = 999999.0" << endl;
-    tx->monto = 999999.0;
-    bool manipulado = verificarBloque(victima);
-    cout << "  verificarBloque(bloque #" << victima.encabezado.height << ") = "
-         << (manipulado ? "true" : "false") << " (se detecto la modificacion)" << endl;
-
-    cout << "\n[d] Restaurando la transaccion original:" << endl;
+    tx->monto = montoOriginal + 0.01;
+    cout << "  monto original = " << montoOriginal << " -> monto falso = " << tx->monto << endl;
+    bool ok2 = verificarBloque(victima);
+    cout << "  verificarBloque(bloque #" << victima.encabezado.height << ") = " << (ok2 ? "true" : "false") << endl;
     tx->monto = montoOriginal;
-    bool restaurado = verificarBloque(victima);
-    cout << "  verificarBloque(bloque #" << victima.encabezado.height << ") = "
-         << (restaurado ? "true" : "false") << endl;
+    cout << "  Restaurado el monto original (" << tx->monto << "):" << endl;
+    bool restaurado2 = verificarBloque(victima);
+    cout << "  verificarBloque(bloque #" << victima.encabezado.height << ") = " << (restaurado2 ? "true" : "false") << endl;
 }
 
 bool bloqueValido(const Bloque& b, int alturaFalla) {
@@ -332,7 +461,7 @@ void validarHaciaAtras(ListaEnlazada<Bloque>& cadena, int alturaFalla) {
 }
 
 void demoRollback(ListaEnlazada<Bloque>& cadena) {
-    titulo("3) Rollback path (Pila<int>)");
+    titulo("5) Rollback path (Pila<int>)");
     cout << "\n[a] Sin fallas simuladas:" << endl;
     validarHaciaAtras(cadena, -1);
     cout << "\n[b] Falla simulada en el bloque intermedio #1:" << endl;
@@ -340,7 +469,7 @@ void demoRollback(ListaEnlazada<Bloque>& cadena) {
 }
 
 void demoTxListEnlazada(ListaEnlazada<Bloque>& cadena) {
-    titulo("4) Extra: tx_list con DArray vs ListaEnlazada");
+    titulo("6) Extra: tx_list con DArray vs ListaEnlazada");
 
     Bloque& tip = cadena.obtenerEn(0);
     ListaEnlazada<Transaccion*> lista;
@@ -414,13 +543,14 @@ bool encolarSinDuplicado(Cola<Transaccion*>& mempool, Transaccion* t, TablaHash<
         cout << "  [ERROR] mempool llena: " << t->txId << " no se pudo encolar" << endl;
         return false;
     }
-    cout << "  txId " << t->txId << " no existe en el indice -> encolada (mempool " << mempool.tamanoActual()
-         << "/" << mempool.capacidadActual() << ")" << endl;
+    txExiste.insertar(t->txId, true);
+    cout << "  txId " << t->txId << " no existe en el indice -> encolada y registrada en txExiste (mempool "
+         << mempool.tamanoActual() << "/" << mempool.capacidadActual() << ")" << endl;
     return true;
 }
 
 void demoDuplicados(TablaHash<bool>& txExiste, int& secuencia) {
-    titulo("5) Indice 1: deteccion de duplicados (txExiste)");
+    titulo("7) Indice 1: deteccion de duplicados (txExiste)");
 
     Cola<Transaccion*> mempool(5);
     Transaccion* intentos[3];
@@ -454,7 +584,7 @@ void demoDuplicados(TablaHash<bool>& txExiste, int& secuencia) {
 }
 
 void demoConsultas(ListaEnlazada<Bloque>& cadena, TablaHash<int>& txLedger) {
-    titulo("6) Indice 2: consultarBloque(txId) (txLedger)");
+    titulo("8) Indice 2: consultarBloque(txId) (txLedger)");
 
     cout << "\n[a] txId que existe:" << endl;
     mostrarConsulta(cadena, txLedger, "NOD001-00005-1759590720");
@@ -467,7 +597,7 @@ void demoConsultas(ListaEnlazada<Bloque>& cadena, TablaHash<int>& txLedger) {
 }
 
 void demoFlujoCompleto(ListaEnlazada<Bloque>& cadena, TablaHash<bool>& txExiste, TablaHash<int>& txLedger, int& secuencia) {
-    titulo("7) Flujo completo: Mempool -> bloque -> indices");
+    titulo("9) Flujo completo: Mempool -> bloque -> indices y hashes");
 
     Cola<Transaccion*> mempool(5);
 
@@ -482,6 +612,11 @@ void demoFlujoCompleto(ListaEnlazada<Bloque>& cadena, TablaHash<bool>& txExiste,
         return;
     }
 
+    cout << "\n[2b] Mientras sigue pendiente en la Mempool, un reenvio tambien se rechaza:" << endl;
+    Transaccion* pendiente = new Transaccion(nueva->txId, "PAGO", "U002", 275.5, 1759800000);
+    encolarSinDuplicado(mempool, pendiente, txExiste);
+    delete pendiente;
+
     cout << "\n[3] Confirmacion: el lider mueve las transacciones de la Mempool a un bloque nuevo:" << endl;
     int alturaTip = cadena.estaVacia() ? -1 : cadena.obtenerEn(0).encabezado.height;
     Bloque nuevoBloque;
@@ -492,7 +627,9 @@ void demoFlujoCompleto(ListaEnlazada<Bloque>& cadena, TablaHash<bool>& txExiste,
         nuevoBloque.txList.agregar(t);
     }
     nuevoBloque.encabezado.txCount = nuevoBloque.txList.size();
-    strcpy(nuevoBloque.encabezado.prevHash, cadena.obtenerEn(0).encabezado.blockHash);
+    if (!cadena.estaVacia()) {
+        std::strcpy(nuevoBloque.encabezado.prevHash, cadena.obtenerEn(0).encabezado.blockHash);
+    }
     calcularMerkleRoot(nuevoBloque, nuevoBloque.encabezado.merkleRoot);
     calcularBlockHash(nuevoBloque, nuevoBloque.encabezado.blockHash);
     cadena.agregarInicio(nuevoBloque);
@@ -500,9 +637,11 @@ void demoFlujoCompleto(ListaEnlazada<Bloque>& cadena, TablaHash<bool>& txExiste,
          << nuevoBloque.encabezado.txCount << " transaccion(es). Mempool: " << mempool.tamanoActual() << endl;
     cout << "  merkleRoot=" << nuevoBloque.encabezado.merkleRoot << endl;
     cout << "  blockHash=" << nuevoBloque.encabezado.blockHash << endl;
-    cout << "  verificacion inmediata: " << (verificarBloque(nuevoBloque) ? "true" : "false") << endl;
+    bool inmediata = verificarBloque(nuevoBloque);
+    cout << "  verificacion inmediata: " << (inmediata ? "true" : "false") << endl;
+    cout << "  enlace prevHash/blockHash de toda la cadena: " << (verificarEnlaces(cadena) ? "VALIDO" : "ROTO") << endl;
 
-    cout << "\n[4] Se insertan los txId del bloque en ambas tablas:" << endl;
+    cout << "\n[4] Se insertan los txId del bloque en ambas tablas (txExiste ya lo tenia desde que se encolo; txLedger lo recibe ahora):" << endl;
     for (int i = 0; i < nuevoBloque.txList.size(); i++) {
         const char* id = nuevoBloque.txList[i]->txId;
         txExiste.insertar(id, true);
@@ -522,7 +661,7 @@ void demoFlujoCompleto(ListaEnlazada<Bloque>& cadena, TablaHash<bool>& txExiste,
 int main(int argc, char* argv[]) {
     const char* archivo = (argc > 1) ? argv[1] : "blockchain.ndjson";
 
-    titulo("1) Carga del NDJSON y construccion de indices (tip -> genesis)");
+    titulo("1) Carga del NDJSON, indices y hashes (flujo 2.1)");
     ListaEnlazada<Bloque> cadena;
     TablaHash<bool> txExiste;
     TablaHash<int> txLedger;
@@ -540,11 +679,17 @@ int main(int argc, char* argv[]) {
     }
 
     calcularHashesCarga(cadena);
+    cout << "\nHashes de cada bloque (primero merkleRoot, luego blockHash):" << endl;
+    imprimirHashes(cadena);
+    if (guardarNDJSON(cadena, "blockchain_con_hashes.ndjson")) {
+        cout << "\nCadena guardada con hashes en blockchain_con_hashes.ndjson" << endl;
+    }
 
     int alturaTip = cadena.estaVacia() ? -1 : cadena.obtenerEn(0).encabezado.height;
     int secuencia = totalTx;
 
-    demoIntegridad(cadena);
+    demoVerificacion(cadena);
+    demoManipulacion(cadena);
     demoMempool(alturaTip, secuencia);
     demoRollback(cadena);
     if (!cadena.estaVacia()) demoTxListEnlazada(cadena);
@@ -553,12 +698,16 @@ int main(int argc, char* argv[]) {
     demoConsultas(cadena, txLedger);
     demoFlujoCompleto(cadena, txExiste, txLedger, secuencia);
 
-    titulo("8) Resumen de los indices");
+    titulo("10) Resumen de los indices y de la cadena");
     cout << "Bloques en la cadena: " << cadena.tamanoActual() << endl;
     cout << "txExiste : " << txExiste.tamano() << " claves | capacidad " << txExiste.capacidad()
          << " | factor de carga " << txExiste.factorCarga() << endl;
     cout << "txLedger : " << txLedger.tamano() << " claves | capacidad " << txLedger.capacidad()
          << " | factor de carga " << txLedger.factorCarga() << endl;
+    cout << "(txExiste registra todo txId aceptado, este o no confirmado; txLedger solo los confirmados en un bloque)" << endl;
+    cout << "Enlace prevHash/blockHash de la cadena: " << (verificarEnlaces(cadena) ? "VALIDO" : "ROTO") << endl;
+    cout << "Verificacion Merkle de todos los bloques:" << endl;
+    verificarCadena(cadena);
 
     liberarTransacciones(cadena);
     cout << "\nFin del programa." << endl;

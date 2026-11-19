@@ -96,6 +96,10 @@ public:
         return numElementos;
     }
 
+    int tamanoActual() const {
+        return numElementos;
+    }
+
     T& operator[](int i) {
         return datos[i];
     }
