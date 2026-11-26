@@ -8,6 +8,21 @@
 // NO MODIFICAR ESTE ARCHIVO.
 // Si los campos de tu Transaccion tienen nombres distintos,
 // adapta SOLO la función serializarTx() en tu propia copia.
+//
+// VERSIÓN E5: calcularBlockHash cubre también timestamp, round y proposer_id
+// (campos nuevos del EncabezadoBloque). hashSimple, serializarTx y
+// calcularMerkleRoot NO cambian respecto a la E4.
+//
+// API pública:
+//   hashSimple(entrada, salida)            — 16 hex + '\0'
+//   calcularMerkleRoot(bloque, destino)    — raíz del árbol de Merkle
+//   calcularBlockHash(bloque, destino)     — hash del encabezado
+// Requiere de Bloque: encabezado.{height, txCount, prevHash, merkleRoot,
+//                     timestamp, round, proposer_id},
+//                     numTx() y obtenerTx(i).
+//
+// Versión del profesor: funciones marcadas inline para poder incluir el
+// módulo desde varios .cpp sin error de "multiple definition".
 
 #include <cstring>
 #include <cstdio>
@@ -15,16 +30,12 @@
 #include "Bloque.h"
 
 // ─────────────────────────────────────────────────────────────
-// hashSimple
-// Calcula un hash de 16 caracteres hexadecimales para cualquier
-// cadena de entrada. Basada en FNV-1a con mezcla de bits.
-//
-// Parámetros:
-//   entrada  — cadena a hashear (terminada en '\0')
-//   salida   — arreglo de al menos 17 chars; se escribe el hash
-//              y el terminador '\0'
+// hashSimple — FNV-1a de 64 bits con mezcla de bits (finalizador
+// estilo MurmurHash3). NO es criptográfico: sirve para aprender el
+// mecanismo. Un sistema real usaría SHA-256.
+//   salida: arreglo de al menos 17 chars
 // ─────────────────────────────────────────────────────────────
-void hashSimple(const char* entrada, char* salida) {
+inline void hashSimple(const char* entrada, char* salida) {
     unsigned long long h = 14695981039346656037ULL;   // FNV offset basis
     for (const char* p = entrada; *p; ++p) {
         h ^= (unsigned char)*p;
@@ -42,56 +53,36 @@ void hashSimple(const char* entrada, char* salida) {
 }
 
 // ─────────────────────────────────────────────────────────────
-// serializarTx  (interna, no forma parte de la API pública)
-// Produce una cadena con todos los campos de la transacción
-// concatenados, suficiente para detectar cualquier modificación.
-//
-// ATENCIÓN: esta versión usa los nombres de campo del dominio
-// "Registro de Calificaciones". Si tu Transaccion usa nombres
-// distintos (por ejemplo idUsuario en lugar de alumnoId_),
-// adapta esta función para que coincida con tu struct.
+// serializarTx  (interna — la ÚNICA parte que cada equipo adapta)
+// Dominio: Registro de Calificaciones. Todos los campos separados
+// por '|', que no aparece en ningún dato del dominio.
 // ─────────────────────────────────────────────────────────────
-static void serializarTx(const Transaccion* tx, char* buf, int bufLen) {
-    // Concatenar todos los campos relevantes separados por '|'.
-    // El separador '|' no aparece en ningún dato real del proyecto,
-    // por lo que no hay riesgo de colisión entre transacciones distintas.
-    // snprintf trunca si buf es pequeño; 512 chars es más que suficiente.
-    char ts[24];
-    snprintf(ts, sizeof(ts), "%lld", (long long)tx->marcaTiempo);
-    snprintf(buf, bufLen, "%s|%s|%s|%s|%.2f",
+static inline void serializarTx(const Transaccion* tx, char* buf, int bufLen) {
+    snprintf(buf, bufLen, "%s|%lld|%s|%s|%s|%s|%.2f",
         tx->txId,
-        ts,
-        tx->idUsuario,
+        (long long)tx->marcaTiempo,
         tx->operacion,
-        tx->monto);
+        tx->idProfesor,
+        tx->idAlumno,
+        tx->actividad,
+        tx->calificacion);
 }
 
 // ─────────────────────────────────────────────────────────────
-// calcularMerkleRoot
-// Construye el árbol de Merkle de las transacciones de un bloque
-// y escribe la raíz en destino.
-//
-// Algoritmo (bottom-up, nivel por nivel con DArray):
-//   1. Hoja i = hashSimple( serialización de tx[i] )
-//   2. Si el nivel tiene un número impar de nodos, el último
-//      se duplica antes de subir.
-//   3. Nodo padre = hashSimple( hijo_izq + hijo_der )
-//   4. Se repite hasta que queda un solo nodo: el merkleRoot.
-//
-// Caso especial: bloque sin transacciones → destino = "0000000000000000"
-//
-// Parámetros:
-//   bloque   — bloque cuyos hashes de transacciones se combinan
-//   destino  — arreglo de al menos 17 chars; recibe el merkleRoot
+// calcularMerkleRoot — bottom-up, nivel por nivel con DArray<char*>.
+//   1. Hoja i = hashSimple(serializarTx(tx[i]))
+//   2. Nivel impar → se duplica el último nodo (convención Bitcoin)
+//   3. Padre = hashSimple(hijoIzq + hijoDer)
+//   4. Se repite hasta que queda un nodo: el merkleRoot.
+// Bloque sin transacciones → "0000000000000000".
 // ─────────────────────────────────────────────────────────────
-void calcularMerkleRoot(const Bloque& bloque, char* destino) {
+inline void calcularMerkleRoot(const Bloque& bloque, char* destino) {
     int n = bloque.numTx();
     if (n == 0) {
         strcpy(destino, "0000000000000000");
         return;
     }
 
-    // nivel actual: hashes de las hojas
     DArray<char*> nivel;
     for (int i = 0; i < n; i++) {
         char serial[512];
@@ -101,15 +92,12 @@ void calcularMerkleRoot(const Bloque& bloque, char* destino) {
         nivel.agregar(h);
     }
 
-    // subir nivel por nivel hasta la raíz
     while (nivel.tamanoActual() > 1) {
-        // duplicar el último nodo si el nivel es impar
         if (nivel.tamanoActual() % 2 != 0) {
             char* copia = new char[17];
             strcpy(copia, nivel.obtenerEn(nivel.tamanoActual() - 1));
             nivel.agregar(copia);
         }
-
         DArray<char*> siguiente;
         for (int i = 0; i < nivel.tamanoActual(); i += 2) {
             char concat[33];                          // 16 + 16 + '\0'
@@ -119,10 +107,8 @@ void calcularMerkleRoot(const Bloque& bloque, char* destino) {
             hashSimple(concat, h);
             siguiente.agregar(h);
         }
-
         for (int i = 0; i < nivel.tamanoActual(); i++)
             delete[] nivel.obtenerEn(i);
-
         nivel = siguiente;
     }
 
@@ -131,25 +117,23 @@ void calcularMerkleRoot(const Bloque& bloque, char* destino) {
 }
 
 // ─────────────────────────────────────────────────────────────
-// calcularBlockHash
-// Calcula el hash del encabezado del bloque actual.
-// El hash combina los metadatos del bloque (height, txCount,
-// prevHash, merkleRoot) en una sola cadena y aplica hashSimple.
-//
-// IMPORTANTE: calcularMerkleRoot debe haberse llamado antes
-// y el resultado debe estar en encabezado.merkleRoot.
-//
-// Parámetros:
-//   bloque   — bloque cuyo hash se calcula
-//   destino  — arreglo de al menos 17 chars; recibe el blockHash
+// calcularBlockHash — hash de TODO el encabezado (versión E5):
+//   height|txCount|prevHash|merkleRoot|timestamp|round|proposer_id
+// IMPORTANTE: llamar DESPUÉS de calcularMerkleRoot (usa encabezado.merkleRoot)
+// y DESPUÉS de fijar round y proposer_id.
+// Al cambiar la fórmula, los hashes calculados con la versión de la E4 ya no
+// coinciden: el ledger de la E4 debe volver a sellarse una vez (ver main.cpp).
 // ─────────────────────────────────────────────────────────────
-void calcularBlockHash(const Bloque& bloque, char* destino) {
-    char buf[256];
-    snprintf(buf, sizeof(buf), "%d|%d|%s|%s",
+inline void calcularBlockHash(const Bloque& bloque, char* destino) {
+    char buf[320];
+    snprintf(buf, sizeof(buf), "%d|%d|%s|%s|%lld|%d|%d",
         bloque.encabezado.height,
         bloque.encabezado.txCount,
         bloque.encabezado.prevHash,
-        bloque.encabezado.merkleRoot);
+        bloque.encabezado.merkleRoot,
+        (long long)bloque.encabezado.timestamp,
+        bloque.encabezado.round,
+        bloque.encabezado.proposer_id);
     hashSimple(buf, destino);
 }
 
