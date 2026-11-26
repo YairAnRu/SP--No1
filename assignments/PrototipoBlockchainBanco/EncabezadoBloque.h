@@ -7,6 +7,9 @@ struct EncabezadoBloque {
     char prevHash[17];
     char blockHash[17];
     char merkleRoot[17];
+    long long timestamp;
+    int round;
+    int proposer_id;
 };
 
 #endif

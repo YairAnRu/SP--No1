@@ -58,14 +58,14 @@ inline void hashSimple(const char* entrada, char* salida) {
 // por '|', que no aparece en ningún dato del dominio.
 // ─────────────────────────────────────────────────────────────
 static inline void serializarTx(const Transaccion* tx, char* buf, int bufLen) {
-    snprintf(buf, bufLen, "%s|%lld|%s|%s|%s|%s|%.2f",
+    char ts[24];
+    snprintf(ts, sizeof(ts), "%lld", (long long)tx->marcaTiempo);
+    snprintf(buf, bufLen, "%s|%s|%s|%s|%.2f",
         tx->txId,
-        (long long)tx->marcaTiempo,
+        ts,
+        tx->idUsuario,
         tx->operacion,
-        tx->idProfesor,
-        tx->idAlumno,
-        tx->actividad,
-        tx->calificacion);
+        tx->monto);
 }
 
 // ─────────────────────────────────────────────────────────────
