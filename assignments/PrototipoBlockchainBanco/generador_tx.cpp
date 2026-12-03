@@ -1,275 +1,158 @@
-// generador_tx.cpp
-// Generador de transacciones para el Mini-Blockchain Educativo.
-//
-// USO:
-//   Modo interactivo:  ./generador_tx [archivo.ndjson]
-//   Modo automatico:   ./generador_tx archivo.ndjson N
-//
-//   archivo.ndjson  : nombre del archivo de salida (default: transacciones.ndjson)
-//   N               : numero de transacciones a generar automaticamente
-//
-// El archivo generado contiene SOLO transacciones (lineas NDJSON).
-// Estas transacciones se usaran como entrada para la simulacion principal,
-// que las distribuira entre los nodos como candidatas para la mempool y los bloques.
-//
-// Compilar: g++ -std=c++17 -Wall generador_tx.cpp -o generador_tx
-//
-// v2: agrega id_profesor (mismo formato que calificaciones.ndjson), maneja
-// valores negativos en doubleAStr y el contador del txId ya no se repite
-// después de 999 transacciones.
-
 #include <iostream>
 #include <fstream>
 #include <cstring>
 #include <cstdlib>
+#include <cstdio>
 #include <ctime>
+#include "Transaccion.h"
 
-// ── Parametros controlables del modo automatico ───────────────────────────────
-// Modificar estos arreglos para ajustar el universo de datos generados.
-
-const char* PROFESORES[] = {
-    "PROF_GARCIA", "PROF_LOPEZ", "PROF_REYES"
+const char* USUARIOS[] = {
+    "U001", "U002", "U003", "U004", "U005",
+    "U006", "U007", "U008", "U009", "U010"
 };
-const int NUM_PROFESORES = 3;
+const int NUM_USUARIOS = 10;
 
-const char* ALUMNOS[] = {
-    "A001", "A002", "A003", "A004", "A005",
-    "A006", "A007", "A008", "A009", "A010"
-};
-const int NUM_ALUMNOS = 10;
+const char* OPERACIONES[] = { "DEPOSITO", "PAGO", "RETIRO" };
+const int PESO_DEPOSITO = 50;
+const int PESO_PAGO     = 30;
 
-const char* ACTIVIDADES[] = {
-    "ACT01", "ACT02", "ACT03", "ACT04", "ACT05"
-};
-const int NUM_ACTIVIDADES = 5;
+const long long MONTO_MIN_CENTAVOS = 1000;
+const long long MONTO_MAX_CENTAVOS = 500000;
 
-const char* OPERACIONES[] = {
-    "CREATE", "UPDATE", "VOID"
-};
-const int NUM_OPERACIONES = 3;
-// Pesos de probabilidad para cada operacion (deben sumar 100)
-const int PESO_CREATE = 70;   // 70% CREATE
-const int PESO_UPDATE = 25;   // 25% UPDATE
-const int PESO_VOID   = 5;    //  5% VOID
+const char* prefijoNodo = "NOD001";
 
-const double CALIF_MIN = 0.0;
-const double CALIF_MAX = 10.0;
-
-// ── Utilidades ────────────────────────────────────────────────────────────────
-
-// Genera un txId unico basado en timestamp + contador secuencial.
-// Formato: tx_TIMESTAMP_CONTADOR (ej. tx_1728000000_001)
-void generarTxId(char* destino, int contador) {
-    char buf[32];
-    // Convertir tiempo a string
-    long t = (long)time(nullptr);
-    // Construir: "tx_" + tiempo + "_" + contador con 3 digitos
-    strcpy(destino, "tx_");
-    // Agregar timestamp
-    long tmp = t;
-    char tstr[20];
-    int ti = 0;
-    if (tmp == 0) { tstr[ti++] = '0'; }
-    while (tmp > 0) { tstr[ti++] = '0' + (tmp % 10); tmp /= 10; }
-    // Invertir
-    for (int j = 0; j < ti / 2; j++) {
-        char c = tstr[j]; tstr[j] = tstr[ti-1-j]; tstr[ti-1-j] = c;
-    }
-    tstr[ti] = '\0';
-    strcat(destino, tstr);
-    strcat(destino, "_");
-    // Agregar contador: minimo 3 digitos (001, 002, ...) y SIN limite superior
-    // (con 3 digitos fijos, la transaccion 1001 repetia el txId de la 1).
-    int n = 0;
-    int c = contador;
-    do { buf[n++] = '0' + (c % 10); c /= 10; } while (c > 0);
-    while (n < 3) buf[n++] = '0';
-    for (int j = 0; j < n / 2; j++) { char x = buf[j]; buf[j] = buf[n-1-j]; buf[n-1-j] = x; }
-    buf[n] = '\0';
-    strcat(destino, buf);
+void generarTxId(char* destino, int tam, int contador, long long marcaTiempo) {
+    std::snprintf(destino, tam, "%s-%05d-%lld", prefijoNodo, contador, marcaTiempo);
 }
 
-// Convierte double a string con 1 decimal (ej. 8.5 -> "8.5", -2.5 -> "-2.5")
-void doubleAStr(double valor, char* destino) {
-    bool negativo = valor < 0;
-    if (negativo) valor = -valor;            // se trabaja con el valor absoluto
-    long long entero = (long long)valor;
-    int decimal = (int)((valor - (double)entero) * 10 + 0.5);
-    if (decimal >= 10) { entero++; decimal = 0; }
-    char buf[32];
-    int i = 0;
-    if (negativo && (entero > 0 || decimal > 0)) buf[i++] = '-';
-    if (entero == 0) { buf[i++] = '0'; }
-    long long tmp = entero;
-    int start = i;
-    while (tmp > 0) { buf[i++] = '0' + (tmp % 10); tmp /= 10; }
-    // Invertir la parte entera
-    for (int j = start; j < start + (i - start) / 2; j++) {
-        char c = buf[j]; buf[j] = buf[i-1-(j-start)]; buf[i-1-(j-start)] = c;
-    }
-    buf[i++] = '.';
-    buf[i++] = '0' + decimal;
-    buf[i] = '\0';
-    strcpy(destino, buf);
-}
-
-// Escribe una transaccion en formato NDJSON al archivo.
-// Formato: linea JSON sin sangria (las transacciones sueltas no tienen bloque padre)
-void escribirTransaccion(std::ofstream& archivo,
-                          const char* txId,
-                          const char* operacion,
-                          const char* idProfesor,
-                          const char* idAlumno,
-                          const char* actividad,
-                          double calificacion,
-                          long long marcaTiempo) {
-    char califStr[16];
-    doubleAStr(calificacion, califStr);
-
+void escribirTransaccion(std::ofstream& archivo, const char* txId, const char* operacion,
+                         const char* idUsuario, long long centavos, long long marcaTiempo) {
+    char montoStr[40];
+    formatearMonto(centavos, montoStr, sizeof(montoStr));
     archivo << "{\"tipo\":\"tx\""
             << ",\"tx_id\":\"" << txId << "\""
             << ",\"operacion\":\"" << operacion << "\""
-            << ",\"id_profesor\":\"" << idProfesor << "\""
-            << ",\"id_alumno\":\"" << idAlumno << "\""
-            << ",\"actividad\":\"" << actividad << "\""
-            << ",\"calificacion\":" << califStr
+            << ",\"id_usuario\":\"" << idUsuario << "\""
+            << ",\"monto\":" << montoStr
             << ",\"marca_tiempo\":" << marcaTiempo
             << "}" << std::endl;
 }
 
-// Selecciona una operacion aleatoria respetando los pesos definidos
 const char* operacionAleatoria() {
     int r = rand() % 100;
-    if (r < PESO_CREATE) return OPERACIONES[0];       // CREATE
-    if (r < PESO_CREATE + PESO_UPDATE) return OPERACIONES[1]; // UPDATE
-    return OPERACIONES[2];                             // VOID
+    if (r < PESO_DEPOSITO) return OPERACIONES[0];
+    if (r < PESO_DEPOSITO + PESO_PAGO) return OPERACIONES[1];
+    return OPERACIONES[2];
 }
 
-// Genera una calificacion aleatoria con 1 decimal entre CALIF_MIN y CALIF_MAX
-double califAleatoria() {
-    int pasos = (int)((CALIF_MAX - CALIF_MIN) * 10);
-    return CALIF_MIN + (rand() % (pasos + 1)) / 10.0;
+long long montoAleatorio() {
+    return MONTO_MIN_CENTAVOS + rand() % (MONTO_MAX_CENTAVOS - MONTO_MIN_CENTAVOS + 1);
 }
 
-// ── Modo interactivo ──────────────────────────────────────────────────────────
-
-// Lee una linea. Retorna false si se escribio 'fin' o si se acabo la entrada
-// (Ctrl+D / Ctrl+Z): sin esta revision el ciclo interactivo no terminaba nunca.
 bool leerCampo(char* buf, int tam) {
     if (!std::cin.getline(buf, tam)) return false;
     return strcmp(buf, "fin") != 0;
 }
 
 void modoInteractivo(std::ofstream& archivo, int& contadorTx) {
-    char txId[64], operacion[32], idProfesor[32], idAlumno[32], actividad[32];
-    double calificacion;
+    char txId[64], operacion[32], idUsuario[32], montoBuf[32];
     char respuesta[8];
 
     std::cout << std::endl;
     std::cout << "=== Modo interactivo ===" << std::endl;
     std::cout << "Ingrese cada campo. Deje txId en blanco para generarlo automaticamente." << std::endl;
     std::cout << "Escriba 'fin' en cualquier campo para terminar." << std::endl;
+    std::cout << "El saldo no se verifica aqui: el consenso descarta los retiros y pagos sin fondos." << std::endl;
 
     while (true) {
         std::cout << std::endl << "--- Transaccion #" << (contadorTx + 1) << " ---" << std::endl;
+        long long marcaTiempo = (long long)time(nullptr) + contadorTx;
 
-        // txId
         std::cout << "txId (Enter = autogenerar): ";
         if (!leerCampo(txId, sizeof(txId))) break;
         if (strlen(txId) == 0) {
-            generarTxId(txId, contadorTx + 1);
+            generarTxId(txId, sizeof(txId), contadorTx + 1, marcaTiempo);
             std::cout << "  -> txId generado: " << txId << std::endl;
         }
+        if (!identificadorSeguro(txId)) {
+            std::cout << "  txId con caracteres no permitidos, se descarta la transaccion." << std::endl;
+            continue;
+        }
 
-        // operacion
-        std::cout << "Operacion [CREATE/UPDATE/VOID]: ";
+        std::cout << "Operacion [DEPOSITO/PAGO/RETIRO] (Enter = DEPOSITO): ";
         if (!leerCampo(operacion, sizeof(operacion))) break;
-        if (strlen(operacion) == 0) strcpy(operacion, "CREATE");
+        if (strlen(operacion) == 0) strcpy(operacion, "DEPOSITO");
+        if (!operacionValida(operacion)) {
+            std::cout << "  Operacion invalida, se descarta la transaccion." << std::endl;
+            continue;
+        }
 
-        // idProfesor
-        std::cout << "ID profesor: ";
-        if (!leerCampo(idProfesor, sizeof(idProfesor))) break;
+        std::cout << "ID usuario (ej. U001): ";
+        if (!leerCampo(idUsuario, sizeof(idUsuario))) break;
+        if (!identificadorSeguro(idUsuario)) {
+            std::cout << "  ID de usuario vacio o con caracteres no permitidos, se descarta la transaccion." << std::endl;
+            continue;
+        }
 
-        // idAlumno
-        std::cout << "ID alumno: ";
-        if (!leerCampo(idAlumno, sizeof(idAlumno))) break;
+        std::cout << "Monto (ej. 1250.50): ";
+        if (!leerCampo(montoBuf, sizeof(montoBuf))) break;
+        long long centavos = 0;
+        if (!montoACentavos(montoBuf, centavos) || centavos <= 0) {
+            std::cout << "  Monto invalido (use digitos con hasta 2 decimales, mayor a cero), se descarta la transaccion." << std::endl;
+            continue;
+        }
 
-        // actividad
-        std::cout << "Actividad: ";
-        if (!leerCampo(actividad, sizeof(actividad))) break;
-
-        // calificacion
-        char califBuf[32];
-        std::cout << "Calificacion (0.0 - 10.0): ";
-        if (!leerCampo(califBuf, sizeof(califBuf))) break;
-        calificacion = (strlen(califBuf) > 0) ? atof(califBuf) : 0.0;
-        if (strcmp(operacion, "VOID") == 0) calificacion = 0.0;   // igual que en modo automatico
-
-        // marca de tiempo
-        long long marcaTiempo = (long long)time(nullptr) + contadorTx;
-
-        escribirTransaccion(archivo, txId, operacion, idProfesor, idAlumno, actividad,
-                            calificacion, marcaTiempo);
+        escribirTransaccion(archivo, txId, operacion, idUsuario, centavos, marcaTiempo);
         contadorTx++;
         std::cout << "  -> Transaccion guardada." << std::endl;
 
-        // Continuar?
         std::cout << "Agregar otra? [s/n]: ";
         if (!std::cin.getline(respuesta, sizeof(respuesta))) break;
         if (respuesta[0] == 'n' || respuesta[0] == 'N') break;
     }
 }
 
-// ── Modo automatico ───────────────────────────────────────────────────────────
-
 void modoAutomatico(std::ofstream& archivo, int cantidad, int& contadorTx) {
     std::cout << std::endl;
-    std::cout << "=== Modo automatico: generando " << cantidad
-              << " transacciones ===" << std::endl;
-
-    // Mostrar parametros activos
-    std::cout << "Alumnos:     " << NUM_ALUMNOS << " (A001-A0"
-              << (NUM_ALUMNOS < 10 ? "0" : "") << NUM_ALUMNOS << ")" << std::endl;
-    std::cout << "Actividades: " << NUM_ACTIVIDADES
-              << " (ACT01-ACT0" << NUM_ACTIVIDADES << ")" << std::endl;
-    std::cout << "Operaciones: CREATE=" << PESO_CREATE << "% "
-              << "UPDATE=" << PESO_UPDATE << "% "
-              << "VOID=" << PESO_VOID << "%" << std::endl;
-    std::cout << "Calificacion: " << CALIF_MIN << " - " << CALIF_MAX << std::endl;
+    std::cout << "=== Modo automatico: generando " << cantidad << " transacciones ===" << std::endl;
+    std::cout << "Usuarios:    " << NUM_USUARIOS << " (" << USUARIOS[0] << "-" << USUARIOS[NUM_USUARIOS - 1] << ")" << std::endl;
+    std::cout << "Operaciones: DEPOSITO=" << PESO_DEPOSITO << "% "
+              << "PAGO=" << PESO_PAGO << "% "
+              << "RETIRO=" << (100 - PESO_DEPOSITO - PESO_PAGO) << "%" << std::endl;
+    std::cout << "Monto:       " << Monto{MONTO_MIN_CENTAVOS} << " - " << Monto{MONTO_MAX_CENTAVOS} << std::endl;
+    std::cout << "Un pago o retiro sin fondos suficientes se convierte en deposito." << std::endl;
     std::cout << std::endl;
 
+    long long saldos[NUM_USUARIOS] = {0};
+    int convertidas = 0;
     long long tiempoBase = (long long)time(nullptr);
 
     for (int i = 0; i < cantidad; i++) {
+        long long marcaTiempo = tiempoBase + i;
         char txId[64];
-        generarTxId(txId, contadorTx + 1);
+        generarTxId(txId, sizeof(txId), contadorTx + 1, marcaTiempo);
 
         const char* operacion = operacionAleatoria();
-        const char* idProfesor = PROFESORES[rand() % NUM_PROFESORES];
-        const char* idAlumno  = ALUMNOS[rand() % NUM_ALUMNOS];
-        const char* actividad = ACTIVIDADES[rand() % NUM_ACTIVIDADES];
-        double calificacion   = califAleatoria();
+        int u = rand() % NUM_USUARIOS;
+        long long centavos = montoAleatorio();
 
-        // VOID siempre calificacion 0
-        if (strcmp(operacion, "VOID") == 0) calificacion = 0.0;
+        if (!esIngreso(operacion) && centavos > saldos[u]) {
+            operacion = OPERACIONES[0];
+            convertidas++;
+        }
+        saldos[u] += esIngreso(operacion) ? centavos : -centavos;
 
-        long long marcaTiempo = tiempoBase + i;
-
-        escribirTransaccion(archivo, txId, operacion, idProfesor, idAlumno, actividad,
-                            calificacion, marcaTiempo);
+        escribirTransaccion(archivo, txId, operacion, USUARIOS[u], centavos, marcaTiempo);
         contadorTx++;
 
-        // Progreso cada 10 tx
         if ((i + 1) % 10 == 0 || i == cantidad - 1) {
             std::cout << "  Generadas: " << (i + 1) << "/" << cantidad << std::endl;
         }
     }
+    std::cout << "  Operaciones convertidas a deposito por falta de fondos: " << convertidas << std::endl;
 }
 
-// ── Main ──────────────────────────────────────────────────────────────────────
-
 int main(int argc, char* argv[]) {
-    // Determinar nombre del archivo y modo
     const char* nombreArchivo = "transacciones.ndjson";
     int cantidadAuto = 0;
     bool esAutomatico = false;
@@ -279,14 +162,21 @@ int main(int argc, char* argv[]) {
         cantidadAuto = atoi(argv[2]);
         esAutomatico = (cantidadAuto > 0);
     }
+    if (argc >= 4) {
+        if (!identificadorSeguro(argv[3])) {
+            std::cerr << "Error: prefijo de nodo invalido '" << argv[3] << "'" << std::endl;
+            return 1;
+        }
+        prefijoNodo = argv[3];
+    }
 
     std::cout << "=====================================" << std::endl;
     std::cout << "  Generador de Transacciones NDJSON  " << std::endl;
     std::cout << "=====================================" << std::endl;
     std::cout << "Archivo: " << nombreArchivo << std::endl;
+    std::cout << "Nodo:    " << prefijoNodo << std::endl;
     std::cout << "Modo:    " << (esAutomatico ? "automatico" : "interactivo") << std::endl;
 
-    // Verificar si el archivo existe
     bool modoAppend = false;
     {
         std::ifstream prueba(nombreArchivo);
@@ -308,24 +198,17 @@ int main(int argc, char* argv[]) {
         }
     }
 
-    // Abrir archivo
-    std::ofstream archivo(nombreArchivo,
-        modoAppend ? std::ios::app : std::ios::trunc);
+    std::ofstream archivo(nombreArchivo, modoAppend ? std::ios::app : std::ios::trunc);
     if (!archivo.is_open()) {
         std::cerr << "Error: no se pudo abrir el archivo '" << nombreArchivo << "'" << std::endl;
         return 1;
     }
 
-    // Inicializar semilla aleatoria
     srand((unsigned int)time(nullptr));
 
     int contadorTx = 0;
-
-    if (esAutomatico) {
-        modoAutomatico(archivo, cantidadAuto, contadorTx);
-    } else {
-        modoInteractivo(archivo, contadorTx);
-    }
+    if (esAutomatico) modoAutomatico(archivo, cantidadAuto, contadorTx);
+    else modoInteractivo(archivo, contadorTx);
 
     archivo.close();
 
@@ -334,6 +217,5 @@ int main(int argc, char* argv[]) {
     std::cout << "Transacciones escritas: " << contadorTx << std::endl;
     std::cout << "Archivo: " << nombreArchivo << std::endl;
     std::cout << "=====================================" << std::endl;
-
     return 0;
 }

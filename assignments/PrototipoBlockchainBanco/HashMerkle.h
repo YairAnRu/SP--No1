@@ -54,18 +54,20 @@ inline void hashSimple(const char* entrada, char* salida) {
 
 // ─────────────────────────────────────────────────────────────
 // serializarTx  (interna — la ÚNICA parte que cada equipo adapta)
-// Dominio: Registro de Calificaciones. Todos los campos separados
+// Dominio: ledger bancario (DEPOSITO / PAGO / RETIRO). Todos los campos separados
 // por '|', que no aparece en ningún dato del dominio.
 // ─────────────────────────────────────────────────────────────
 static inline void serializarTx(const Transaccion* tx, char* buf, int bufLen) {
     char ts[24];
+    char monto[40];
     snprintf(ts, sizeof(ts), "%lld", (long long)tx->marcaTiempo);
-    snprintf(buf, bufLen, "%s|%s|%s|%s|%.2f",
+    formatearMonto(tx->centavos, monto, sizeof(monto));
+    snprintf(buf, bufLen, "%s|%s|%s|%s|%s",
         tx->txId,
         ts,
         tx->idUsuario,
         tx->operacion,
-        tx->monto);
+        monto);
 }
 
 // ─────────────────────────────────────────────────────────────
