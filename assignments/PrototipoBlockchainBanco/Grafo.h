@@ -23,7 +23,9 @@ private:
 public:
     // ── Constructor / Destructor ─────────────────────────────
     Grafo();
-    ~Grafo();  // TODO: liberar nodos y listas de vecinos
+    ~Grafo();  // libera los nodos (el grafo es dueño) y las listas de vecinos
+    Grafo(const Grafo&) = delete;
+    Grafo& operator=(const Grafo&) = delete;
 
     // ── Construcción del grafo ───────────────────────────────
 
