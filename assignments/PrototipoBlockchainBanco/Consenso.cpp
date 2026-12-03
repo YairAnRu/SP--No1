@@ -1,3 +1,6 @@
+// ============================================================
+// Consenso.cpp — Módulo 7: PBFT simplificado (PROPOSE → VOTE → COMMIT/NO_COMMIT)
+// ============================================================
 #include "Consenso.h"
 #include "TablaHash.h"
 #include "DArray.h"
@@ -7,6 +10,7 @@
 Consenso::Consenso(Grafo* red_, Cola<Transaccion*>* mempool_, int maxTx)
     : red(red_), mempool(mempool_), maxTxPorBloque(maxTx), rondasEjecutadas(0), commits(0) {}
 
+// O(n) para localizar el k-ésimo validator (k = round % cantidad_validators)
 int Consenso::selectLeader(int round) {
     int total = red->cantidadValidators();
     if (total == 0) return -1;
@@ -27,7 +31,7 @@ Bloque* Consenso::construirBloqueCandidato(int round, int proposer_id) {
     if (lider == nullptr) return nullptr;
 
     Bloque* candidato = new Bloque();
-    TablaHash<bool> enBloque;
+    TablaHash<bool> enBloque;                         // repetidas dentro del mismo candidato
     int revisadas = mempool->tamanoActual();
     for (int i = 0; i < revisadas && candidato->numTx() < maxTxPorBloque; i++) {
         Transaccion* t = mempool->frenteActual();
@@ -62,20 +66,20 @@ Bloque* Consenso::construirBloqueCandidato(int round, int proposer_id) {
     h.timestamp = masReciente;
     h.round = round;
     h.proposer_id = proposer_id;
-    h.blockHash[0] = '\0';
+    h.blockHash[0] = '\0';                            // se calcula solo si hay COMMIT
     return candidato;
 }
 
 bool Consenso::verificarBloque(NodoRed* validador, Bloque* candidato) {
-
+    // 1. ninguna transacción ya confirmada en SU cadena (txExiste, O(1) por tx)
     for (int i = 0; i < candidato->numTx(); i++)
         if (validador->conoceTx(candidato->obtenerTx(i)->txId)) return false;
-
+    // 2. merkleRoot (y txCount) coinciden con lo recalculado
     if (candidato->encabezado.txCount != candidato->numTx()) return false;
     char raiz[17];
     calcularMerkleRoot(*candidato, raiz);
     if (std::strcmp(raiz, candidato->encabezado.merkleRoot) != 0) return false;
-
+    // 3. se encadena con SU tip
     const EncabezadoBloque* tip = validador->tip();
     int alturaEsperada = (tip == nullptr) ? 0 : tip->height + 1;
     const char* prevEsperado = (tip == nullptr) ? "0000000000000000" : tip->blockHash;
@@ -93,22 +97,25 @@ bool Consenso::ejecutarRonda(int round, Bloque* candidato) {
 
     std::cout << "[CONSENSO] Ronda " << round << " — Líder: Nodo " << lider << std::endl;
 
+    // 1. conectividad (DFS)
     if (!red->verificarConectividad(lider)) {
         std::cout << "[CONSENSO] Ronda " << round << " abortada antes de proponer: quórum inalcanzable" << std::endl;
         return false;
     }
 
+    // 2. PROPOSE: BFS
     bool* alcanzados = new bool[n]();
     int validatorsAlcanzados = red->propagarBFS(lider, candidato, alcanzados);
     std::cout << "[CONSENSO] BFS propagación completada. Validators alcanzados: "
               << validatorsAlcanzados << "/" << total << std::endl;
 
+    // 3. VOTE
     int votosOk = 0;
     for (int i = 0; i < n; i++) {
         NodoRed* v = red->obtenerNodo(i);
         if (!alcanzados[i] || !v->esValidator()) continue;
         bool valido = verificarBloque(v, candidato);
-        bool simulado = simularRespuestaValidator(v->honestidad);
+        bool simulado = simularRespuestaValidator(v->honestidad);   // siempre se consume el rand
         bool voto = valido && simulado;
         if (voto) votosOk++;
         std::cout << "[CONSENSO] Nodo " << v->id << " (VALIDATOR):  " << (voto ? "VOTE_OK" : "VOTE_FAIL");
@@ -116,6 +123,7 @@ bool Consenso::ejecutarRonda(int round, Bloque* candidato) {
         std::cout << std::endl;
     }
 
+    // 4. COMMIT / NO_COMMIT
     bool commit = (votosOk >= umbral);
     if (commit) {
         std::cout << "[CONSENSO] Votos OK: " << votosOk << "/" << total
@@ -135,7 +143,8 @@ bool Consenso::ejecutarRonda(int round, Bloque* candidato) {
 }
 
 void Consenso::devolverAMempool(Bloque* candidato) {
-
+    // Cola circular sin "encolar al frente": se vacía lo pendiente, se encolan
+    // primero las del candidato (mismo orden) y después lo que había.
     int pendientes = mempool->tamanoActual();
     DArray<Transaccion*> resto;
     for (int i = 0; i < pendientes; i++) {
@@ -166,7 +175,7 @@ bool Consenso::intentarRonda(int& round) {
     bool ok = ejecutarRonda(round, candidato);
     if (ok) {
         liberarCandidato(candidato, true);
-        round++;
+        round++;                                      // la siguiente ronda tendrá otro líder
         return true;
     }
     devolverAMempool(candidato);

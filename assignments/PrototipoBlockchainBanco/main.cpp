@@ -1,3 +1,8 @@
+// ============================================================
+// main.cpp — Entrega 5 (final): Mini-Blockchain Educativo bancario
+// Integra: NDJSON re-sellado, Grafo<red> con BFS/DFS, Consenso PBFT, consultas.
+// Compilar: g++ -std=c++17 -Wall -Wextra *.cpp -o build/exercise   (ver makefile)
+// ============================================================
 #include <iostream>
 #include <cstring>
 #include <cstdlib>
@@ -23,6 +28,7 @@ static void titulo(const char* texto) {
     cout << "=====================================================" << endl;
 }
 
+// ── txId con el formato de las entregas anteriores: NOD001-<secuencia 5 dígitos>-<marca> ──
 static Transaccion* crearTransaccion(int& secuencia, const char* operacion, const char* usuario,
                                      double monto, long long marcaTiempo) {
     char id[64];
@@ -31,6 +37,8 @@ static Transaccion* crearTransaccion(int& secuencia, const char* operacion, cons
     return new Transaccion(id, operacion, usuario, monto, marcaTiempo);
 }
 
+// ── Re-sellado del ledger (una sola vez): génesis → tip ──
+//    prevHash = blockHash anterior; merkleRoot; blockHash (fórmula E5 con round/proposer/timestamp)
 static void resellar(ListaEnlazada<Bloque>& cadena) {
     DArray<Bloque*> tmp;
     cadena.paraCada([&](Bloque& b) { tmp.agregar(&b); });
@@ -67,10 +75,11 @@ int main(int argc, char* argv[]) {
     const char* ndjsonInicial = (argc > 1) ? argv[1] : "blockchain.ndjson";
     const char* ndjsonSellado = "blockchain_sellado_E5.ndjson";
     const char* ndjsonFinal   = "blockchain_final_E5.ndjson";
-    srand(1);
+    srand(1);                                   // secuencia de votos reproducible
 
     int metricaRondas = 0;
 
+    // ───────────────────────────────────────────────────────
     titulo("1) Carga del NDJSON inicial y re-sellado con la formula E5");
     {
         ListaEnlazada<Bloque> ledger;
@@ -82,6 +91,7 @@ int main(int argc, char* argv[]) {
         liberarCadena(ledger);
     }
 
+    // ───────────────────────────────────────────────────────
     titulo("2) Red de nodos (Modulo 6): roles y lista de adyacencia");
     Grafo red;
     red.agregarNodo(new NodoRed(0, LIGHT,     "cajero-movil-01"));
@@ -110,6 +120,7 @@ int main(int argc, char* argv[]) {
     cout << "\nValidators: " << red.cantidadValidators() << " | umbral de quorum = ceil(2/3 x "
          << red.cantidadValidators() << ") = " << red.umbralQuorum() << endl;
 
+    // ───────────────────────────────────────────────────────
     titulo("3) DFS: verificacion de conectividad (Flujo 6.2)");
     cout << "\n[a] Red conexa, lider = Nodo 3:" << endl;
     red.verificarConectividad(3);
@@ -138,14 +149,15 @@ int main(int argc, char* argv[]) {
     red.agregarArista(5, 6);
     cout << "  (aristas restauradas)" << endl;
 
+    // ───────────────────────────────────────────────────────
     titulo("4) Mempool con transacciones pendientes");
-    int secuencia = 9;
+    int secuencia = 9;                          // el NDJSON inicial llega hasta NOD001-00009
     Cola<Transaccion*> mempool(12);
     Consenso pbft(&red, &mempool, 3);
     {
         Transaccion* pend[10];
         pend[0] = crearTransaccion(secuencia, "DEPOSITO", "U005", 1500.00, 1759600000);
-
+        // reenvio de una transaccion ya confirmada en el bloque #1 (el lider debe descartarla)
         pend[1] = new Transaccion("NOD001-00003-1759590600", "PAGO", "U001", 450.75, 1759590600);
         pend[2] = crearTransaccion(secuencia, "PAGO",     "U001",  320.50, 1759600010);
         pend[3] = crearTransaccion(secuencia, "RETIRO",   "U003",  800.00, 1759600020);
@@ -161,6 +173,7 @@ int main(int argc, char* argv[]) {
     imprimirMempool(mempool);
     cout << "(la 2a es un reenvio de una tx ya confirmada; maxTxPorBloque = 3)" << endl;
 
+    // ───────────────────────────────────────────────────────
     titulo("5) Consenso PBFT (Modulo 7): rondas completas");
     int round = 1;
 
@@ -192,6 +205,7 @@ int main(int argc, char* argv[]) {
     pbft.intentarRonda(round);
     metricaRondas = pbft.totalRondas();
 
+    // ───────────────────────────────────────────────────────
     titulo("6) Integracion: estado de cada nodo tras los COMMIT");
     for (int i = 0; i < red.cantidadNodos(); i++) red.obtenerNodo(i)->imprimir();
     cout << "\nverificarEncadenamiento() tras el consenso:" << endl;
@@ -214,9 +228,11 @@ int main(int argc, char* argv[]) {
     }
     cout << "txExiste del validator 1: " << v1->txExiste->tamano() << " txId confirmados" << endl;
 
+    // Tx reenviada despues del COMMIT: txExiste la detecta en O(1)
     cout << "Reenvio de NOD001-00010-1759600000 (confirmada en el COMMIT): validator 1 conoceTx = "
          << (v1->conoceTx("NOD001-00010-1759600000") ? "true (duplicado detectado)" : "false") << endl;
 
+    // ───────────────────────────────────────────────────────
     titulo("7) Consultas sobre la cadena (Parte 3.1)");
     cout << "\n";
     HistorialUsuario hist;
@@ -237,6 +253,7 @@ int main(int argc, char* argv[]) {
     cout << "  Movimiento neto de U001 solo en los bloques #" << desde << "-#" << altTip
          << " via indice (" << visitados2 << " accesos directos, sin recorrer la lista): " << soloUltimos << endl;
 
+    // ───────────────────────────────────────────────────────
     titulo("8) Guardado del ledger final y metricas de la demo");
     {
         ListaEnlazada<Bloque>* cadena = static_cast<ListaEnlazada<Bloque>*>(v1->cadena);
@@ -253,6 +270,7 @@ int main(int argc, char* argv[]) {
     cout << "  Transacciones aun en Mempool   : " << mempool.tamanoActual() << endl;
     cout << "  Cadenas verificadas            : " << (todosValidos ? "todas VALIDAS" : "HAY CADENAS ROTAS") << endl;
 
+    // limpieza: lo que sigue en la Mempool es de la Mempool
     while (!mempool.estaVacia()) { delete mempool.frenteActual(); mempool.desencolar(); }
     cout << "\nFin del programa." << endl;
     return 0;

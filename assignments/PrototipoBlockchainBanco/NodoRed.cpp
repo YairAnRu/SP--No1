@@ -1,3 +1,6 @@
+// ============================================================
+// NodoRed.cpp — implementación de NodoRed (Módulo 6, parte nodo)
+// ============================================================
 #include "NodoRed.h"
 #include "NDJSON.h"
 #include "HashMerkle.h"
@@ -9,10 +12,12 @@ namespace {
     typedef ListaEnlazada<Bloque>           CadenaCompleta;
     typedef ListaEnlazada<EncabezadoBloque> CadenaLigera;
 
+    // altura → clave de texto para la TablaHash ("3")
     void alturaAClave(int altura, char* destino, int cap) {
         std::snprintf(destino, cap, "%d", altura);
     }
 
+    // Copia profunda de un bloque: el nodo no comparte punteros de Transaccion.
     Bloque copiarBloque(const Bloque& origen) {
         Bloque copia;
         copia.encabezado = origen.encabezado;
@@ -28,6 +33,7 @@ namespace {
         }
     }
 
+    // Registra un bloque (ya dentro de la lista) en los índices del validador.
     void indexar(NodoRed* n, Bloque* b) {
         char clave[16];
         alturaAClave(b->encabezado.height, clave, sizeof(clave));
@@ -61,22 +67,25 @@ NodoRed::~NodoRed() {
 }
 
 bool NodoRed::cargarCadena(const char* rutaNDJSON) {
-    CadenaCompleta temporal;
+    CadenaCompleta temporal;                 // tip al frente
     if (!leerNDJSON(rutaNDJSON, temporal)) return false;
 
     if (rol == LIGHT) {
         CadenaLigera* ligera = new CadenaLigera();
-
+        // temporal va tip → génesis; para conservar ese orden se recorre en reversa
         DArray<EncabezadoBloque> tmp;
         temporal.paraCada([&](Bloque& b) {
             tmp.agregar(b.encabezado);
-            liberarTransacciones(b);
+            liberarTransacciones(b);          // LIGHT no conserva transacciones
         });
         for (int i = tmp.size() - 1; i >= 0; i--) ligera->agregarInicio(tmp[i]);
         cadena = ligera;
         return true;
     }
 
+    // FULL / VALIDATOR: la lista temporal ya contiene las transacciones propias
+    // de este nodo (se leyó el archivo para él); se conserva copiando la lista
+    // (copia superficial de Bloque, sin duplicar las Transaccion*).
     CadenaCompleta* completa = new CadenaCompleta();
     *completa = temporal;
     cadena = completa;
@@ -118,7 +127,7 @@ const EncabezadoBloque* NodoRed::tip() const {
 bool NodoRed::conoceTx(const char* txId) const {
     if (rol == VALIDATOR) return txExiste != nullptr && txExiste->contiene(txId);
     if (rol == LIGHT || cadena == nullptr) return false;
-
+    // FULL no tiene índice: búsqueda lineal O(n·m) sobre su cadena
     bool hallada = false;
     CadenaCompleta* c = static_cast<CadenaCompleta*>(cadena);
     c->paraCadaMientras([&](Bloque& b) -> bool {
@@ -131,7 +140,7 @@ bool NodoRed::conoceTx(const char* txId) const {
 
 bool NodoRed::verificarEncadenamiento(bool verbose) const {
     if (cadena == nullptr) return true;
-
+    // Se arma una lista de encabezados génesis → tip (con puntero a su bloque si lo hay)
     DArray<const EncabezadoBloque*> hs;
     DArray<const Bloque*> bs;
     if (rol == LIGHT) {
@@ -142,7 +151,7 @@ bool NodoRed::verificarEncadenamiento(bool verbose) const {
         c->paraCada([&](Bloque& b) { hs.agregar(&b.encabezado); bs.agregar(&b); });
     }
     bool ok = true;
-    for (int k = hs.size() - 1; k >= 0; k--) {
+    for (int k = hs.size() - 1; k >= 0; k--) {          // génesis (último) → tip (primero)
         const EncabezadoBloque* h = hs[k];
         Bloque tmp;
         tmp.encabezado = *h;

@@ -1,3 +1,7 @@
+// ============================================================
+// Grafo.cpp — Módulo 6: red P2P como grafo no dirigido (lista de adyacencia)
+// Solo estructuras propias: DArray, Cola. Sin STL.
+// ============================================================
 #include "Grafo.h"
 #include <iostream>
 
@@ -10,6 +14,7 @@ Grafo::~Grafo() {
     }
 }
 
+// O(1) amortizado
 void Grafo::agregarNodo(NodoRed* nodo) {
     if (nodo->id != cantidad) {
         std::cerr << "Grafo: el id del nodo (" << nodo->id
@@ -28,6 +33,7 @@ static bool contiene(DArray<int>* lista, int x) {
     return false;
 }
 
+// O(grado(u)) por la verificación de duplicados
 void Grafo::agregarArista(int u, int v) {
     if (u == v || u < 0 || v < 0 || u >= cantidad || v >= cantidad) return;
     if (contiene(vecinos.obtenerEn(u), v)) return;
@@ -35,6 +41,7 @@ void Grafo::agregarArista(int u, int v) {
     vecinos.obtenerEn(v)->agregar(u);
 }
 
+// Quita x de la lista conservando el orden de los demás vecinos (determinismo del BFS/DFS).
 static void quitar(DArray<int>* lista, int x) {
     int n = lista->size();
     int pos = -1;
@@ -44,6 +51,7 @@ static void quitar(DArray<int>* lista, int x) {
     lista->fijarTamano(n - 1);
 }
 
+// O(grado(u) + grado(v))
 void Grafo::eliminarArista(int u, int v) {
     if (u < 0 || v < 0 || u >= cantidad || v >= cantidad) return;
     quitar(vecinos.obtenerEn(u), v);
@@ -64,7 +72,7 @@ int Grafo::cantidadValidators() const {
 }
 
 int Grafo::umbralQuorum() const {
-    return (2 * cantidadValidators() + 2) / 3;
+    return (2 * cantidadValidators() + 2) / 3;     // ⌈2n/3⌉ con enteros
 }
 
 void Grafo::imprimirGrafo() const {
@@ -81,12 +89,13 @@ void Grafo::imprimirGrafo() const {
     }
 }
 
-int Grafo::propagarBFS(int origen_id, Bloque*  , bool* alcanzados) {
+// ── BFS — O(V + E) ───────────────────────────────────────────
+int Grafo::propagarBFS(int origen_id, Bloque* /*candidato*/, bool* alcanzados) {
     if (origen_id < 0 || origen_id >= cantidad) return 0;
 
     bool* visitado = new bool[cantidad]();
     int*  nivel    = new int[cantidad]();
-    Cola<int> cola(cantidad);
+    Cola<int> cola(cantidad);                        // cada nodo se encola una sola vez
 
     std::cout << "[BFS] Líder: Nodo " << origen_id << " (" << nombreRol(nodos.obtenerEn(origen_id)->rol) << ")" << std::endl;
     visitado[origen_id] = true;
@@ -120,6 +129,7 @@ int Grafo::propagarBFS(int origen_id, Bloque*  , bool* alcanzados) {
     return validatorsAlcanzados;
 }
 
+// ── DFS — O(V + E) ───────────────────────────────────────────
 void Grafo::dfsRecursivo(int id, bool* visitados, int& contador_validators) {
     visitados[id] = true;
     if (nodos.obtenerEn(id)->esValidator()) contador_validators++;
