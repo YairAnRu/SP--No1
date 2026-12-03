@@ -1,8 +1,3 @@
-// ============================================================
-// Consultas.h — Parte 3.1: consultas sobre la cadena de bloques
-// Aplicación: prototipo bancario (DEPOSITO / PAGO / RETIRO por id_usuario).
-// Se ejecutan sobre la cadena de un nodo VALIDATOR (tiene cadena completa e índice).
-// ============================================================
 #ifndef CONSULTAS_H
 #define CONSULTAS_H
 
@@ -12,8 +7,6 @@
 #include "NodoRed.h"
 #include "DArray.h"
 
-// Resultado de la Consulta 1: punteros a las transacciones (propiedad del nodo)
-// y la altura del bloque donde está cada una.
 struct HistorialUsuario {
     DArray<Transaccion*> txs;
     DArray<int>          alturas;
@@ -21,12 +14,9 @@ struct HistorialUsuario {
     HistorialUsuario() : bloquesRecorridos(0) {}
 };
 
-// ── Consulta 1 — Historial completo de un usuario (obligatoria) ──────────
-// Recorre TODA la cadena (génesis → tip) y filtra por id_usuario.
-// Costo: O(B + T) con B bloques y T transacciones totales.
 inline void consulta1Historial(NodoRed* nodo, const char* usuario, HistorialUsuario& out, bool imprimir = true) {
     ListaEnlazada<Bloque>* cadena = static_cast<ListaEnlazada<Bloque>*>(nodo->cadena);
-    DArray<Bloque*> asc;                       // la lista guarda el tip al frente: se invierte
+    DArray<Bloque*> asc;
     DArray<Bloque*> tmp;
     cadena->paraCada([&](Bloque& b) { tmp.agregar(&b); });
     for (int i = tmp.size() - 1; i >= 0; i--) asc.agregar(tmp[i]);
@@ -51,16 +41,11 @@ inline void consulta1Historial(NodoRed* nodo, const char* usuario, HistorialUsua
                             << " | transacciones que coinciden: " << out.txs.size() << std::endl;
 }
 
-// Efecto de una operación sobre el saldo: DEPOSITO suma; RETIRO y PAGO restan.
 inline double efectoSaldo(const Transaccion* t) {
     if (std::strcmp(t->operacion, "DEPOSITO") == 0) return t->monto;
     return -t->monto;
 }
 
-// ── Consulta 2 — Saldo derivado (obligatoria, específica del dominio bancario) ──
-// A partir del historial de la Consulta 1: saldo = Σ depósitos − Σ retiros − Σ pagos.
-// Además detecta si el saldo llegó a ser negativo en algún punto (sobregiro).
-// Estrategia A: reutiliza el historial (recorrido completo de la cadena).
 inline double consulta2Saldo(const HistorialUsuario& h, const char* usuario, bool& hubo_sobregiro) {
     double saldo = 0.0;
     hubo_sobregiro = false;
@@ -73,16 +58,13 @@ inline double consulta2Saldo(const HistorialUsuario& h, const char* usuario, boo
     return saldo;
 }
 
-// Estrategia B: usa la TablaHash 'indice' (altura → Bloque*) del VALIDATOR para ir
-// DIRECTO a un rango de alturas, sin recorrer la ListaEnlazada (que es O(n) por acceso).
-// Útil para "movimientos del usuario entre las alturas [desde, hasta]".
 inline double consulta2SaldoEnRango(NodoRed* nodo, const char* usuario, int desde, int hasta, int& bloquesVisitados) {
     double saldo = 0.0;
     bloquesVisitados = 0;
     for (int h = desde; h <= hasta; h++) {
         char clave[16];
         std::snprintf(clave, sizeof(clave), "%d", h);
-        Bloque** pb = nodo->indice->buscar(clave);      // O(1) promedio
+        Bloque** pb = nodo->indice->buscar(clave);
         if (pb == nullptr) continue;
         bloquesVisitados++;
         Bloque* b = *pb;
@@ -92,4 +74,4 @@ inline double consulta2SaldoEnRango(NodoRed* nodo, const char* usuario, int desd
     return saldo;
 }
 
-#endif // CONSULTAS_H
+#endif

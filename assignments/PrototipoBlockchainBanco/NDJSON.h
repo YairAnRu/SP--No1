@@ -1,13 +1,3 @@
-// ============================================================
-// NDJSON.h — lectura / escritura del ledger (sin STL)
-// Compartido por NodoRed (carga inicial) y main (re-sellado).
-//
-// Convención de la cadena en memoria: ListaEnlazada<Bloque> con el TIP al
-// frente (obtenerEn(0)) y el génesis al final, igual que en la E4.
-// El lector de la E4 de main.cpp se movió aquí tal cual y ahora también
-// lee timestamp, round y proposer_id (si el archivo no los trae: timestamp =
-// marca de tiempo más reciente de sus transacciones, round = 0, proposer = -1).
-// ============================================================
 #ifndef NDJSON_H
 #define NDJSON_H
 
@@ -40,7 +30,6 @@ inline bool extraerCampo(const char* linea, const char* clave, char* salida, int
     return true;
 }
 
-// Termina un bloque en construcción: completa timestamp si faltaba y lo antepone (tip al frente).
 inline void cerrarBloqueNDJSON(Bloque& b, bool tieneTimestamp, ListaEnlazada<Bloque>& cadena) {
     if (b.txList.size() != b.encabezado.txCount) {
         std::cerr << "Aviso: bloque #" << b.encabezado.height << " declara tx_count="
@@ -56,7 +45,6 @@ inline void cerrarBloqueNDJSON(Bloque& b, bool tieneTimestamp, ListaEnlazada<Blo
     cadena.agregarInicio(b);
 }
 
-// Lee el NDJSON en 'cadena' (vacía). Las Transaccion* creadas pertenecen a quien reciba la lista.
 inline bool leerNDJSON(const char* nombreArchivo, ListaEnlazada<Bloque>& cadena) {
     std::ifstream archivo(nombreArchivo);
     if (!archivo.is_open()) {
@@ -120,7 +108,6 @@ inline bool leerNDJSON(const char* nombreArchivo, ListaEnlazada<Bloque>& cadena)
     return true;
 }
 
-// Escribe la cadena (tip al frente en memoria) en orden génesis → tip.
 inline bool escribirNDJSON(ListaEnlazada<Bloque>& cadena, const char* nombreArchivo) {
     std::ofstream salida(nombreArchivo);
     if (!salida.is_open()) {
@@ -156,4 +143,4 @@ inline bool escribirNDJSON(ListaEnlazada<Bloque>& cadena, const char* nombreArch
     return true;
 }
 
-#endif // NDJSON_H
+#endif
