@@ -21,8 +21,6 @@ private:
     Grafo*              red;              // grafo de la red (no owned)
     Cola<Transaccion*>* mempool;          // transacciones pendientes (no owned)
     int                 maxTxPorBloque;   // máximo de tx por bloque candidato
-    int                 rondasEjecutadas; // rondas iniciadas (con COMMIT, NO_COMMIT o abortadas)
-    int                 commits;          // rondas que terminaron en COMMIT
 
 public:
     // ── Constructor ──────────────────────────────────────────
@@ -70,21 +68,6 @@ public:
     // debe devolverAMempool(candidato), liberarlo, incrementar round, elegir
     // nuevo líder y construir un candidato nuevo.
     bool ejecutarRonda(int round, Bloque* candidato);
-
-    // ── Intento completo de una ronda (líder → candidato → ejecutarRonda) ──
-    // Conveniencia para la demo: selecciona líder, construye el candidato y
-    // ejecuta la ronda. En NO_COMMIT / aborto devuelve las tx a la Mempool y
-    // libera el candidato. 'round' se incrementa siempre al terminar
-    // (la siguiente ronda tendrá nuevo líder). Retorna true si hubo COMMIT.
-    bool intentarRonda(int& round);
-
-    // Libera el bloque candidato. conTransacciones = true tras un COMMIT
-    // (los nodos ya guardaron sus copias); false tras NO_COMMIT (las Transaccion*
-    // regresaron a la Mempool y siguen siendo suyas).
-    static void liberarCandidato(Bloque* candidato, bool conTransacciones);
-
-    int totalRondas() const  { return rondasEjecutadas; }
-    int totalCommits() const { return commits; }
 
     // ── NO_COMMIT ────────────────────────────────────────────
     // Regresa las transacciones del candidato al FRENTE de la Mempool,
